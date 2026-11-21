@@ -4,7 +4,6 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3--or--later-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS-lightgrey.svg)](https://apple.com)
 [![Initiative](https://img.shields.io/badge/Initiative-Mongolian%20Language%20for%20All-brightgreen.svg)](https://tsengel.de)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/tsengel)
 [![Author: Tsengel](https://img.shields.io/badge/Author-Tsengel%20(tsengel.de)-red.svg)](https://tsengel.de)
 
 **Хэл сонгох / Languages / Sprachen:** [🇲🇳 Монгол](README.md) • [🇬🇧 English](README.en.md) • [🇩🇪 Deutsch](README.de.md)
@@ -134,14 +133,6 @@ make -C build/Mongolian-English-Altangerel all
 make -C build/Mongolian-Tsevel-Explanatory all
 bash scripts/build_dmg.sh
 ```
-
----
-
-## Төслийг Дэмжих (Support & Donation)
-
-Хэрэв энэхүү толь бичиг танд тус болж байгаа бол төслийн хөгжүүлэлт болон дэд бүтцийн зардлыг дэмжих боломжтой:
-
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Дэмжих-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/tsengel)
 
 ---
 
