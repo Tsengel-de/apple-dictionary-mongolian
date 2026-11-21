@@ -16,14 +16,13 @@ rm -rf "${DMG_STAGE}"
 mkdir -p "${DMG_STAGE}"
 
 echo "[*] Staging dictionary bundles..."
-cp -R "${REPO_ROOT}/build/Mongolian-English-Altangerel/objects/Mongolian-English-Altangerel.dictionary" "${DMG_STAGE}/"
 cp -R "${REPO_ROOT}/build/Mongolian-Tsevel-Explanatory/objects/Mongolian-Tsevel-Explanatory.dictionary" "${DMG_STAGE}/"
 
 echo "[*] Adding README.txt..."
 cat << 'EOF' > "${DMG_STAGE}/README.txt"
-Mongolian Dictionaries for macOS
-================================
-Dual-Script Suite: Altangerel (EN-MN) & Tsevel (MN-MN)
+Mongolian Dictionary for macOS
+==============================
+Tsevel Mongolian Explanatory Dictionary (30,626 entries with vertical script ribbons)
 Part of the "Mongolian Language for All" initiative (https://tsengel.de)
 
 EASY INSTALLATION:
@@ -34,16 +33,12 @@ EASY INSTALLATION:
      ~/Library/Dictionaries
    and press Enter.
 
-   (If the folder does not exist yet, run 'mkdir -p ~/Library/Dictionaries' in Terminal).
-
-2. Drag both .dictionary bundles from this disk into your ~/Library/Dictionaries/ folder.
+2. Drag Mongolian-Tsevel-Explanatory.dictionary into your ~/Library/Dictionaries/ folder.
 
 3. Open Dictionary.app:
    - Press Cmd + , to open Settings
-   - Check the boxes for:
-       * English-Mongolian Dictionary (Altangerel)
+   - Check the box for:
        * Монгол хэлний тайлбар толь (Цэвэл)
-   - Drag to arrange your preferred search priority.
 
 HOW TO USE SYSTEM-WIDE:
 -----------------------
@@ -56,7 +51,7 @@ EOF
 
 echo "[*] Creating DMG image..."
 if command -v hdiutil &>/dev/null; then
-    hdiutil create -volname "Mongolian Dictionaries" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DIST_DIR}/Mongolian-Dictionaries-macOS.dmg"
+    hdiutil create -volname "Mongolian Tsevel Dictionary" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DIST_DIR}/Mongolian-Dictionary-Tsevel-macOS.dmg"
 else
     echo "[-] hdiutil not found (running on non-macOS host). Skipping local DMG creation."
 fi

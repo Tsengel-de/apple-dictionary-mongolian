@@ -241,167 +241,10 @@ def build_tsevel():
     return True
 
 
-def build_altangerel():
-    """Builds Altangerel English-Mongolian Dictionary (25,252 entries)."""
-    dict_name = "Mongolian-English-Altangerel"
-    out_dir = BUILD_DIR / dict_name
-    out_dir.mkdir(parents=True, exist_ok=True)
-    
-    stardict_ifo = DATA_DIR / "altangerel" / "altangerel.ifo"
-    if not stardict_ifo.exists():
-        print(f"[-] Altangerel StarDict data not found at {stardict_ifo}")
-        return False
-        
-    # Find pyglossary executable
-    pyglossary_bin = shutil.which("pyglossary")
-    if not pyglossary_bin:
-        venv_bin = Path(sys.executable).parent / "pyglossary"
-        if venv_bin.exists():
-            pyglossary_bin = str(venv_bin)
-        else:
-            print("[-] pyglossary binary not found.")
-            return False
-            
-    print(f"[*] Running PyGlossary StarDict -> AppleDict conversion...")
-    temp_apple_dir = BUILD_DIR / f"{dict_name}_raw.apple"
-    if temp_apple_dir.exists():
-        shutil.rmtree(temp_apple_dir)
-        
-    cmd = [pyglossary_bin, str(stardict_ifo), str(temp_apple_dir), "--write-format=AppleDict"]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        print(f"[-] PyGlossary failed: {res.stderr}")
-        return False
-        
-    # Locate generated xml file
-    xml_candidates = list(temp_apple_dir.glob("*.xml"))
-    if not xml_candidates:
-        print("[-] PyGlossary generated no XML file.")
-        return False
-        
-    raw_xml_path = xml_candidates[0]
-    final_xml_filename = f"{dict_name}.xml"
-    final_xml_path = out_dir / final_xml_filename
-    
-    # Load traditional Mongolian script mapping if available
-    bichig_mapping = {}
-    bichig_json_path = DATA_DIR / "bichig_mapping.json"
-    if bichig_json_path.exists():
-        import json
-        with open(bichig_json_path, "r", encoding="utf-8") as f:
-            bichig_mapping = json.load(f)
-
-    print(f"[*] Enhancing XML styling, traditional script & bidirectional indexing from {raw_xml_path.name}...")
-    entry_pattern = re.compile(r'<d:entry\s+([^>]+)>(.*?)</d:entry>', re.DOTALL)
-    
-    with open(raw_xml_path, "r", encoding="utf-8") as fin:
-        content = fin.read()
-
-    def process_entry(match):
-        attrs = match.group(1)
-        body = match.group(2)
-        
-        title_m = re.search(r'd:title="([^"]+)"', attrs)
-        title = title_m.group(1) if title_m else ""
-        
-        # Split indexes and content
-        h1_m = re.search(r'<h1>.*?</h1>', body)
-        if not h1_m:
-            return match.group(0)
-            
-        pre_h1 = body[:h1_m.start()]
-        h1_tag = body[h1_m.start():h1_m.end()]
-        entry_def = body[h1_m.end():]
-        
-        # Extract primary translation words from initial sentence
-        clean_def = re.sub(r'<[^>]+>', ' ', entry_def)
-        clean_def = re.sub(r'^[a-z]+\.\s*(?:\([^)]+\)\s*)?', '', clean_def.strip(), flags=re.IGNORECASE)
-        clean_def = re.sub(r'^1\.\s*', '', clean_def.strip())
-        first_clause = clean_def.split('.')[0]
-        
-        cyr_words = re.findall(r'[\u0400-\u04FF\u0500-\u052F\-]{2,}', first_clause)
-        tags = []
-        seen = set()
-        for w in cyr_words:
-            wc = w.strip('-')
-            if wc in bichig_mapping and wc not in seen:
-                seen.add(wc)
-                tags.append((wc, bichig_mapping[wc]['s'], bichig_mapping[wc].get('g', '')))
-                if len(tags) >= 3:
-                    break
-                    
-        # Traditional script badges
-        bichig_bar = ''
-        if tags:
-            spans = []
-            for (cw, s, g) in tags:
-                g_str = f' ({html.escape(g)})' if g else ''
-                spans.append(
-                    f'<span class="bichig-tag">'
-                    f'<span class="bichig-glyph">{html.escape(s)}</span> '
-                    f'<span class="bichig-label">{html.escape(cw)}{g_str}</span>'
-                    f'</span>'
-                )
-            bichig_bar = f'\n  <div class="altangerel-bichig-bar">\n    ' + '\n    '.join(spans) + '\n  </div>'
-            
-        # Clean up definition tags
-        formatted_def = re.sub(r'<font color="blue">([^<]+)</font>', r'<span class="pos">\1</span>', entry_def)
-        formatted_def = re.sub(r'<br\s*>', '<br/>', formatted_def, flags=re.IGNORECASE)
-        formatted_def = re.sub(r'<br\s*/>', '<br/>', formatted_def, flags=re.IGNORECASE)
-        
-        return (
-            f'<d:entry {attrs}>\n'
-            f'{pre_h1.strip()}\n'
-            f'  {h1_tag}{bichig_bar}\n'
-            f'  <div class="definition altangerel-body">\n    {formatted_def.strip()}\n  </div>\n'
-            f'  <div class="source-badge">Altangerel Damdinsuren — English-Mongolian Dictionary</div>\n'
-            f'</d:entry>'
-        )
-
-    # Process all entries
-    enhanced_content = entry_pattern.sub(process_entry, content)
-    
-    with open(final_xml_path, "w", encoding="utf-8") as fout:
-        fout.write(enhanced_content)
-            
-    print(f"[+] Wrote enhanced {final_xml_path} ({final_xml_path.stat().st_size / (1024*1024):.1f} MB)")
-    
-    # Clean up temp raw conversion
-    shutil.rmtree(temp_apple_dir)
-    
-    # Write Info.plist
-    plist_path = out_dir / "Info.plist"
-    with open(plist_path, "w", encoding="utf-8") as f:
-        f.write(PLIST_TEMPLATE.format(
-            dev_region="en",
-            bundle_id="org.tsengel.dictionary.Altangerel-English-Mongolian",
-            display_name="English-Mongolian Dictionary (Altangerel)",
-            bundle_name=dict_name,
-            version="1.0.0",
-            copyright="Dr. Altangerel Damdinsuren / Ochirkhuyag.L (MIT License). Packaged for Apple macOS by Tsengel (tsengel.de)",
-            author="Altangerel Damdinsuren / Tsengel (tsengel.de)",
-            index_lang="en",
-            target_lang="mn"
-        ))
-    print(f"[+] Wrote {plist_path}")
-    
-    # Copy CSS
-    shutil.copy(STYLES_DIR / "Dictionary.css", out_dir / "DefaultStyle.css")
-    print(f"[+] Copied DefaultStyle.css")
-    
-    # Write Makefile
-    makefile_path = out_dir / "Makefile"
-    with open(makefile_path, "w", encoding="utf-8") as f:
-        f.write(MAKEFILE_TEMPLATE.format(dict_name=dict_name, dict_src_xml=final_xml_filename))
-    print(f"[+] Wrote {makefile_path}")
-    
-    return True
-
-
 def main():
     parser = argparse.ArgumentParser(description="Apple Dictionary Builder for Mongolian (macOS)")
-    parser.add_argument("--dict", choices=["altangerel", "tsevel", "all"], default="all",
-                        help="Which dictionary to build (default: all)")
+    parser.add_argument("--dict", choices=["tsevel"], default="tsevel",
+                        help="Which dictionary to build (default: tsevel)")
     args = parser.parse_args()
     
     print("=" * 65)
@@ -409,18 +252,14 @@ def main():
     print("=" * 65)
     
     success = True
-    if args.dict in ("all", "altangerel"):
-        if not build_altangerel():
-            success = False
-            
-    if args.dict in ("all", "tsevel"):
+    if args.dict == "tsevel":
         if not build_tsevel():
             success = False
             
     if success:
-        print("\n[SUCCESS] Apple Dictionary source packages generated successfully in ./build/")
+        print("\n[SUCCESS] Apple Dictionary source package generated successfully in ./build/")
     else:
-        print("\n[FAILURE] One or more dictionaries failed to build.")
+        print("\n[FAILURE] Dictionary failed to build.")
         sys.exit(1)
 
 
