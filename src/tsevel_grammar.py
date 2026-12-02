@@ -215,3 +215,150 @@ def get_2018_orthography_info(base_lemma: str) -> Tuple[Optional[str], Set[str]]
             extra_indices.add(alias)
 
     return modern_form, extra_indices
+
+
+# ==============================================================================
+# PHASE 3: Grammatical Metadata (POS, Voice, Valency, Case Government, Taxonomy)
+# ==============================================================================
+
+POS_EN_TO_MN: Dict[str, str] = {
+    "noun": "нэр үг",
+    "n": "нэр үг",
+    "n.": "нэр үг",
+    "verb": "үйл үг",
+    "v": "үйл үг",
+    "v.": "үйл үг",
+    "adj": "тэмдэг нэр",
+    "adjective": "тэмдэг нэр",
+    "adv": "дайвар үг",
+    "adverb": "дайвар үг",
+    "pron": "төлөөний үг",
+    "pronoun": "төлөөний үг",
+    "num": "тооны нэр",
+    "numeral": "тооны нэр",
+    "conj": "холбоос үг",
+    "postp": "дагавар үг",
+    "prep": "дагавар үг",
+    "part": "сул үг",
+    "particle": "сул үг",
+    "intj": "аялга үг",
+    "interjection": "аялга үг",
+}
+
+# Mongolian Case Government Gold Standard (from open-mongolian-dictionary Phase 2)
+CASE_GOVERNMENT: Dict[str, Set[str]] = {
+    "[+заах]": {
+        "унших", "авах", "хийх", "үзэх", "идэх", "уух", "хайрлах", "хүндэтгэх",
+        "олох", "мэдэх", "зурах", "барих", "таних", "бичих", "нээх", "хаах",
+        "алах", "худалдах", "сонсох", "хүсэх", "хүлээх", "хайх", "баривчлах",
+        "хорих", "цохих", "хайчлах", "таслах", "дэмжих", "хамгаалах", "дуусгах",
+        "өөрчлөх", "шинэчлэх", "өгөх", "авчрах", "эвдэх", "бүтээх",
+        "өгүүлэх", "шийдэх", "сонгох", "шалгах", "уншуулах", "байгуулах", "зохиох",
+    },
+    "[+өгөх]": {
+        "туслах", "найдах", "суух", "итгэх", "хүрэх", "дурлах", "хандах",
+        "үзүүлэх", "заах", "таалагдах", "зориулах", "байх", "орох", "хэлэх",
+        "ярих", "захирагдах", "зочлох", "хариулах", "талархах", "үйлчлэх",
+        "хамаарах", "холбогдох", "очих", "ирэх", "нөлөөлөх",
+    },
+    "[+гарах]": {
+        "айх", "гарах", "буцах", "зугтах", "салах", "татгалзах", "хөндийрөх",
+        "эхлэх", "шалтгаалах", "ичих", "эмээх", "залхах",
+        "чөлөөлөгдөх", "ялгарах", "сонгогдох", "сэргийлэх", "хамгаалах",
+    },
+    "[+хамтрах]": {
+        "уулзах", "ярилцах", "зөвлөлдөх", "тэмцэлдэх", "тохиролцох",
+        "холбогдох", "өрсөлдөх", "хамтрах", "танилцах", "маргалдах",
+    },
+    "[+үйлдэх]": {
+        "хооллох", "бахдах", "бахархах", "амьдрах", "дүүрэх", "баяжих",
+        "чимэх", "баясах", "баярлах",
+    },
+}
+
+VERB_TO_CASES: Dict[str, List[str]] = {}
+for _case_tag, _verbs in CASE_GOVERNMENT.items():
+    for _v in _verbs:
+        VERB_TO_CASES.setdefault(_v, []).append(_case_tag)
+
+# Unambiguous productive Mongolian verbal endings
+PRODUCTIVE_VERB_SUFFIX_RE = re.compile(
+    r"(?:уулах|үүлэх|лгах|лгэх|лгох|лгөх|гдах|гдэх|гдох|гдөх|лцах|лцэх|лцох|лцөх|"
+    r"лдах|лдэх|лдох|лдөх|лах|лэх|лох|лөх|дах|дэх|дох|дөх|тах|тэх|тох|төх|"
+    r"жих|ших|рах|рэх|рох|рөх|чих|члах|члэх|члох|члөх|гнах|гнэх|гнох|гнөх)$"
+)
+
+VOICE_PATTERNS: List[Tuple[str, str]] = [
+    ("үйлдүүлэх хэв", "үйлдүүлэх хэв"),
+    ("үйлдэгдэх хэв", "үйлдэгдэх хэв"),
+    ("үйлдэлцэх хэв", "үйлдэлцэх хэв"),
+    ("үйлдэлдэх хэв", "үйлдэлдэх хэв"),
+]
+
+
+def extract_grammatical_metadata(
+    base_lemma: str,
+    raw_defn: str,
+    enrichment_map: Dict[str, Dict[str, str]],
+) -> Dict[str, object]:
+    """
+    Combine precomputed enrichment metadata (open-mongolian-dictionary + Sovereign
+    Grammar Corpus) with Tsevel internal linguistic cues to produce structured
+    grammatical metadata for rendering badges.
+    """
+    key = base_lemma.strip().lower()
+    enriched = enrichment_map.get(key, {})
+    defn_low = raw_defn.lower()
+
+    meta: Dict[str, object] = {
+        "pos": None,
+        "voice": None,
+        "valency": enriched.get("valency") or None,
+        "cases": [],
+        "ipa": enriched.get("ipa") or None,
+        "grammar_category": enriched.get("grammar_category") or None,
+        "grammar_unit": enriched.get("grammar_unit") or None,
+    }
+
+    # 1. Explicit Tsevel internal grammatical cues (highest authority for this specific homonym!)
+    for needle, label in VOICE_PATTERNS:
+        if needle in defn_low:
+            meta["voice"] = label
+            meta["pos"] = "үйл үг"
+            break
+
+    if not meta["pos"]:
+        defn_head = defn_low[:160]
+        if "сул үг" in defn_head:
+            meta["pos"] = "сул үг"
+        elif "аялга үг" in defn_head:
+            meta["pos"] = "аялга үг"
+        elif "холбоос үг" in defn_head:
+            meta["pos"] = "холбоос үг"
+
+    # 2. POS from enrichment map (translated to Mongolian label)
+    if not meta["pos"] and enriched.get("pos"):
+        raw_pos = enriched["pos"].strip().lower()
+        meta["pos"] = POS_EN_TO_MN.get(raw_pos, raw_pos)
+
+    # 3. Fallback POS inference from productive Mongolian verbal suffixes
+    if not meta["pos"]:
+        if len(key) >= 4 and PRODUCTIVE_VERB_SUFFIX_RE.search(key):
+            meta["pos"] = "үйл үг"
+
+    # 4. Case government ([+заах], [+өгөх], ...)
+    cases: List[str] = []
+    if enriched.get("case"):
+        for c in str(enriched["case"]).split():
+            if c and c not in cases:
+                cases.append(c)
+    for c in VERB_TO_CASES.get(key, []):
+        if c not in cases:
+            cases.append(c)
+    meta["cases"] = cases
+
+    # If a verb has case government, ensure POS is 'үйл үг'
+    if cases and not meta["pos"]:
+        meta["pos"] = "үйл үг"
+
+    return meta
