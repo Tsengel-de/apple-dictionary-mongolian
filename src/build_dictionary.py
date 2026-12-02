@@ -307,8 +307,14 @@ def build_tsevel() -> bool:
             stats["inflection_indices"] += len(inflections)
             indices.update(inflections)
 
-            # Filter any empty/whitespace-only index values
-            clean_indices = sorted(i.strip() for i in indices if i and i.strip())
+            # Filter empty values and deduplicate case-insensitively (Apple DDK index is case-insensitive)
+            seen_ci: set[str] = set()
+            clean_indices: list[str] = []
+            for item in sorted(i.strip() for i in indices if i and i.strip()):
+                low = item.lower()
+                if low not in seen_ci:
+                    seen_ci.add(low)
+                    clean_indices.append(item)
             stats["total_indices"] += len(clean_indices)
 
             # 6. Phase 5: Clean and validate definition XHTML via lxml

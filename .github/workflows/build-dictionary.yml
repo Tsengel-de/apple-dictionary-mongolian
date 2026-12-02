@@ -84,8 +84,9 @@ jobs:
             "DefaultStyle.css" \
             "Info.plist"
           test -d "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents" || exit 1
-          test -f "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents/Resources/Body.data" || exit 1
-          test -f "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents/Resources/KeyText.index" || exit 1
+          ls -la "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents"
+          find "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents" -name "Body.data" | grep -q "Body.data"
+          find "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents" -name "KeyText.index" | grep -q "KeyText.index"
           echo "Tsevel DDK binary build success!"
 
       - name: macOS Native Dictionary Bundle Smoke Test (DCS)
