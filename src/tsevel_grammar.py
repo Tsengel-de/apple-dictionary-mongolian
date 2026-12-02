@@ -362,3 +362,228 @@ def extract_grammatical_metadata(
         meta["pos"] = "үйл үг"
 
     return meta
+
+
+# ==============================================================================
+# PHASE 4: Vowel-Harmony Inflectional Lookup Indexing & Sub-Compound Extraction
+# ==============================================================================
+
+LONG_VOWEL_OR_DIPH = (
+    "аа", "ээ", "оо", "өө", "уу", "үү", "ий",
+    "ай", "эй", "ой", "уй", "үй", "яа", "еэ", "ёо", "юу", "юү",
+)
+DATIVE_T_CONSONANTS = set("вгрсд")
+SOFT_OR_G_CONSONANTS = set("жчшгьк")
+BOLD_PHRASE_RE = re.compile(r"<b>([^<]{3,60})</b>", re.IGNORECASE)
+PURE_CYRILLIC_PHRASE_RE = re.compile(r"^[а-яёөү]+(?:\s+[а-яёөү]+){1,3}$")
+
+
+def generate_verb_inflections(lemma: str) -> Set[str]:
+    """
+    Generate high-frequency conjugated/participle/converb forms for a Mongolian -х verb
+    so macOS 3-finger Look Up resolves real text (e.g. 'уншсан' -> 'унших').
+    """
+    w = lemma.strip().lower()
+    if len(w) < 3 or not w.endswith("х"):
+        return set()
+
+    forms: Set[str] = {w + "гүй"}
+    raw_stem = w[:-1]
+    v = harmonic_short_vowel(w)
+    vv = v * 2
+
+    # Case A: Stem ends in long vowel or diphthong (e.g. хийх, суух, нээх, байх, даах, айх)
+    if raw_stem.endswith(LONG_VOWEL_OR_DIPH):
+        s = raw_stem
+        forms.update({
+            s + "с" + v + "н",
+            s + "д" + v + "г",
+            s + "н" + v,
+            s + "ж",
+            s + "г" + vv + "д",
+            s + "в" + v + "л",
+        })
+        return forms
+
+    # Case B: Stem ends in single connecting vowel (а/э/о/ө/и) after a consonant
+    # e.g. унших -> унш, явах -> яв, өгөх -> өг, бичих -> бич, үзэх -> үз, болох -> бол
+    if len(raw_stem) >= 3 and raw_stem[-1] in "аэоөи" and raw_stem[-2] not in ALL_VOWELS:
+        conn_v = raw_stem[-1]
+        c_stem = raw_stem[:-1]
+        last_c = c_stem[-1]
+
+        # Avoid ugly illegal 3-consonant clusters like 'тусл' (when stem underwent vowel syncope: туслах -> тусал)
+        if len(c_stem) >= 3 and c_stem[-1] in "лрнм" and c_stem[-2] not in ALL_VOWELS and c_stem[-3] in ALL_VOWELS:
+            # Restore syncopated vowel before л/р/н/м: тусл -> тусал, хөдл -> хөдөл, авр -> авар
+            ep_stem = c_stem[:-1] + v + c_stem[-1]
+            forms.update({
+                ep_stem + "с" + v + "н",
+                ep_stem + "д" + v + "г",
+                ep_stem + "н" + v,
+                ep_stem + "ж",
+                c_stem + vv + "д",
+                ep_stem + "б" + v + "л",
+            })
+            return forms
+
+        forms.add(c_stem + "с" + v + "н")
+        forms.add(c_stem + "д" + v + "г")
+        forms.add(c_stem + vv + "д")
+
+        # Present-future -нV: after ж/ч/ш with -их keep 'и' (уншина, бичнэ/бичинэ)
+        if conn_v == "и" and last_c in "ш":
+            forms.add(c_stem + "ин" + v)
+        forms.add(c_stem + "н" + v)
+
+        # Converb -ж / -ч
+        if conn_v == "и" and last_c in "жчш":
+            forms.add(c_stem + "иж")
+        elif last_c in "зсдтц":
+            forms.add(c_stem + v + "ж")
+        else:
+            forms.add(c_stem + "ж")
+        if last_c in "вгрс":
+            forms.add(c_stem + "ч")
+
+        # Conditional -вVл / -бVл
+        if last_c in "влмн":
+            forms.add(c_stem + "б" + v + "л")
+        else:
+            forms.add(c_stem + "в" + v + "л")
+
+    return forms
+
+
+def generate_noun_inflections(base_lemma: str, hidden_n_form: Optional[str] = None) -> Set[str]:
+    """
+    Generate core Mongolian case forms (genitive, accusative, dative, ablative,
+    instrumental, comitative) for nouns and hidden-N stems.
+    """
+    w = base_lemma.strip().lower()
+    if len(w) < 2 or " " in w or "-" in w:
+        return set()
+
+    forms: Set[str] = set()
+    v = harmonic_short_vowel(w)
+    vv = v * 2
+    masc = is_masculine(w)
+    com_v = "о" if detect_harmony(w) == "back_rounded" else ("а" if masc else "э")
+
+    # Comitative (-тай/-тэй/-той) attaches directly to base lemma
+    forms.add(w + "т" + com_v + "й")
+
+    # Determine oblique stem when hidden-N or soft-sign (-ь) is present
+    if w.endswith("ь"):
+        stem_i = w[:-1] + "и"
+        forms.update({
+            stem_i + "ны",
+            stem_i + "йг",
+            stem_i + "нд",
+            stem_i + "ноос" if detect_harmony(w) == "back_rounded" else stem_i + "н" + vv + "с",
+            stem_i + v + "р",
+        })
+        if not masc:
+            forms.add(stem_i + "ний")
+
+    if hidden_n_form:
+        hn = hidden_n_form.strip().lower()
+        if hn and hn != w:
+            forms.add(hn)
+            hn_v = harmonic_short_vowel(hn)
+            hn_vv = hn_v * 2
+            hn_masc = is_masculine(hn)
+            forms.update({
+                hn + ("ы" if hn_masc else "ий"),
+                hn + "д",
+                hn + hn_vv + "с",
+                hn + hn_vv + "р",
+            })
+            # Also syncopated -ны/-ний/-наас/-нээс for consonant + (н) e.g. алт -> алтны, алтнаас
+            if w[-1] not in ALL_VOWELS:
+                forms.update({
+                    w + ("ны" if masc else "ний"),
+                    w + ("ыг" if masc else "ийг"),
+                    w + "н" + vv + "с",
+                    w + vv + "р",
+                })
+            return forms
+
+    # Regular vowel-final vs consonant-final noun declension
+    if w.endswith(LONG_VOWEL_OR_DIPH):
+        forms.update({
+            w + ("гийн" if not masc else "ны"),
+            w + "г",
+            w + "д",
+            w + "г" + vv + "с",
+            w + "г" + vv + "р",
+        })
+    elif w[-1] in ALL_VOWELS:
+        forms.update({
+            w + ("гийн" if not masc else "ны"),
+            w + "г",
+            w + "д",
+            w + vv + "с" if w[-1] != v else w + "г" + vv + "с",
+        })
+    else:
+        last_c = w[-1]
+        if last_c == "н":
+            forms.update({
+                w + ("ы" if masc else "ий"),
+                w + ("ыг" if masc else "ийг"),
+                w + "д",
+                w + vv + "с",
+                w + vv + "р",
+            })
+        else:
+            use_i = (not masc) or (last_c in SOFT_OR_G_CONSONANTS)
+            forms.add(w + ("ийн" if use_i else "ын"))
+            forms.add(w + ("ийг" if use_i else "ыг"))
+            forms.add(w + ("т" if last_c in DATIVE_T_CONSONANTS else "д"))
+            forms.add(w + vv + "с")
+            forms.add(w + vv + "р")
+
+    return forms
+
+
+def extract_sub_compounds(raw_defn: str, max_compounds: int = 8) -> Set[str]:
+    """
+    Extract clean 2-4 word bolded Mongolian compound phrases from a Tsevel definition
+    (e.g. '<b>алтан загас</b>', '<b>аман хуур</b>', '<b>яст мэлхий</b>').
+    """
+    compounds: Set[str] = set()
+    for m in BOLD_PHRASE_RE.finditer(raw_defn):
+        phrase = re.sub(r"\s+", " ", m.group(1)).strip().lower()
+        phrase = phrase.strip(".,;:!?()\"'«»")
+        if PURE_CYRILLIC_PHRASE_RE.match(phrase):
+            compounds.add(phrase)
+            if len(compounds) >= max_compounds:
+                break
+    return compounds
+
+
+def build_safe_inflection_indices(
+    base_lemma: str,
+    hidden_n_form: Optional[str],
+    pos: Optional[str],
+    raw_defn: str,
+    all_exact_headwords: Set[str],
+) -> Set[str]:
+    """
+    Generate collision-guarded inflectional + sub-compound search indices for an entry.
+    Never adds a candidate that collides with an existing exact headword in Tsevel.
+    """
+    candidates: Set[str] = set()
+    if pos == "үйл үг" and base_lemma.lower().endswith("х"):
+        candidates.update(generate_verb_inflections(base_lemma))
+    elif pos == "нэр үг" or hidden_n_form is not None:
+        candidates.update(generate_noun_inflections(base_lemma, hidden_n_form))
+
+    candidates.update(extract_sub_compounds(raw_defn))
+
+    # Strict collision guard: never hijack another entry's exact headword
+    base_low = base_lemma.lower()
+    safe = {
+        c for c in candidates
+        if c and c != base_low and c not in all_exact_headwords
+    }
+    return safe
