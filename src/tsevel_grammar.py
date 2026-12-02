@@ -132,3 +132,86 @@ def parse_hidden_n_headword(raw_headword: str) -> Tuple[str, Optional[str], str]
 
     # Short suffix attachment (e.g. 'ан', 'эн', 'он', 'өн', 'ин', 'г', 'ээ')
     return base, base + inner, display
+
+
+# ==============================================================================
+# PHASE 2: 2018 State Language Council Orthography Normalization & Dual Indexing
+# ==============================================================================
+
+# 1966 Tsevel headword -> 2018 State Language Council canonical spelling
+# (Adds 2018 search index AND displays a '2018 зөв бичиг' badge on the entry)
+ORTHOGRAPHY_1966_TO_2018: Dict[str, str] = {
+    "шавьж": "шавж",
+    "эрвээхий": "эрвээхэй",
+    "бодьтой": "бодитой",
+    "гариг": "гараг",
+    "дугариг": "дугараг",
+    "дугариглах": "дугараглах",
+    "цагариг": "цагараг",
+    "цагариглах": "цагараглах",
+    "мэндчилэх": "мэндчлэх",
+    "ардчилах": "ардчлах",
+    "автоматчилах": "автоматчлах",
+    "урьдчилах": "урьдчлах",
+    "нууцчилах": "нууцчлах",
+    "хямдчилах": "хямдчлах",
+    "хятадчилах": "хятадчлах",
+    "товъёг": "товьёг",
+    "биндэръяа": "биндэрьяа",
+    "овъёс": "овёос",
+    "сувъект": "субъект",
+    "ахасчилах": "ахасчлах",
+}
+
+# Canonical Tsevel headword -> common non-standard / legacy lookup variants
+# (Allows macOS 3-finger Look Up to resolve older texts to canonical Tsevel entries)
+ORTHOGRAPHY_CANONICAL_ALIASES: Dict[str, List[str]] = {
+    "авчрах": ["авчирах"],
+    "сурталчлах": ["сурталчилах"],
+    "цээж": ["чээж"],
+    "цээжлэх": ["чээжлэх"],
+    "байгууллага": ["байгуулага"],
+    "идэвх": ["идэвхи"],
+    "идэвхтэй": ["идэвхитэй"],
+    "түвшин": ["төвшин"],
+    "бодит": ["бодот"],
+    "учрах": ["учирах"],
+    "учрал": ["учирал"],
+    "нэвтрэх": ["нэвтэрэх"],
+    "мэдрэх": ["мэдэрэх"],
+    "хүндрэх": ["хүндэрэх"],
+    "аврах": ["аварах"],
+    "хөдлөх": ["хөдөлөх"],
+    "туслах": ["тусалах"],
+    "уучлах": ["уучилах"],
+    "эмчлэх": ["эмчилэх"],
+    "шинжлэх": ["шинжилэх"],
+    "үргэлжлэх": ["үргэлжилэх"],
+    "зөвлөгөө": ["зөвөлгөө"],
+    "төлөвлөгөө": ["төлөвөлгөө"],
+    "гавьяа": ["гавъяа"],
+    "авьяас": ["авъяс", "авъяас"],
+    "харьяа": ["харъяа"],
+    "томьёо": ["томъёо"],
+    "товъёг": ["товьёог"],
+}
+
+
+def get_2018_orthography_info(base_lemma: str) -> Tuple[Optional[str], Set[str]]:
+    """
+    Given a cleaned Tsevel base lemma, return:
+      (modern_2018_badge_form_or_None, set_of_extra_orthography_search_indices)
+    """
+    key = base_lemma.strip().lower()
+    extra_indices: Set[str] = set()
+    modern_form: Optional[str] = None
+
+    if key in ORTHOGRAPHY_1966_TO_2018:
+        modern_form = ORTHOGRAPHY_1966_TO_2018[key]
+        extra_indices.add(modern_form)
+
+    if key in ORTHOGRAPHY_CANONICAL_ALIASES:
+        for alias in ORTHOGRAPHY_CANONICAL_ALIASES[key]:
+            extra_indices.add(alias)
+
+    return modern_form, extra_indices
