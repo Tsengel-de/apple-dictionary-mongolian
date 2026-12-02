@@ -2,7 +2,7 @@ name: Build Apple Dictionaries for macOS
 
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -95,35 +95,54 @@ jobs:
           plutil -lint "$BUNDLE/Contents/Info.plist"
           mkdir -p ~/Library/Dictionaries
           ditto --noextattr --norsrc "$BUNDLE" ~/Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary
-          swift - <<'SWIFT'
-          import Foundation
-          import CoreServices
+          cat <<'OBJC' > /tmp/dcs_test.m
+          #import <Foundation/Foundation.h>
+          #import <CoreServices/CoreServices.h>
 
-          let testWords = ["алт", "алтан", "билэг", "од", "монгол", "авчрах", "унших", "уншсан", "морины", "туслах", "айх"]
-          let bundlePath = FileManager.default.homeDirectoryForCurrentUser
-              .appendingPathComponent("Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary")
+          extern DCSDictionaryRef DCSDictionaryCreate(CFURLRef url);
+          extern CFStringRef DCSCopyTextDefinition(DCSDictionaryRef dictionary, CFStringRef textString, CFRange range);
 
-          guard let dict = DCSDictionaryCreate(bundlePath as CFURL)?.takeRetainedValue() else {
-              fputs("FAIL: Could not open compiled .dictionary bundle with Apple DictionaryServices\n", stderr)
-              exit(1)
-          }
-          var failures = 0
-          for word in testWords {
-              let range = CFRange(location: 0, length: (word as NSString).length)
-              if let defn = DCSCopyTextDefinition(dict, word as CFString, range)?.takeRetainedValue() as String?,
-                 !defn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                  let snippet = defn.replacingOccurrences(of: "\n", with: " ").prefix(90)
-                  print("[PASS] '\(word)' -> \(snippet)...")
-              } else {
-                  fputs("[FAIL] '\(word)' returned nil from macOS DictionaryServices\n", stderr)
-                  failures += 1
+          int main(int argc, const char * argv[]) {
+              @autoreleasepool {
+                  NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:
+                      @"Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary"];
+                  NSURL *url = [NSURL fileURLWithPath:path];
+                  DCSDictionaryRef dict = DCSDictionaryCreate((__bridge CFURLRef)url);
+                  if (!dict) {
+                      fprintf(stderr, "FAIL: DCSDictionaryCreate returned NULL for %s\n", path.UTF8String);
+                      return 1;
+                  }
+                  NSArray<NSString *> *words = @[
+                      @"алт", @"алтан", @"билэг", @"од", @"монгол",
+                      @"авчрах", @"авчирах", @"шавж", @"эрвээхэй", @"мэндчлэх",
+                      @"унших", @"уншсан", @"морины", @"туслах", @"айх", @"яст мэлхий"
+                  ];
+                  int failures = 0;
+                  for (NSString *w in words) {
+                      CFRange range = CFRangeMake(0, (CFIndex)w.length);
+                      CFStringRef defRef = DCSCopyTextDefinition(dict, (__bridge CFStringRef)w, range);
+                      if (defRef) {
+                          NSString *def = CFBridgingRelease(defRef);
+                          NSString *oneLine = [[def stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
+                              stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                          if (oneLine.length > 0) {
+                              NSString *snip = oneLine.length > 90 ? [oneLine substringToIndex:90] : oneLine;
+                              printf("[PASS] '%s' -> %s...\n", w.UTF8String, snip.UTF8String);
+                              continue;
+                          }
+                      }
+                      fprintf(stderr, "[FAIL] '%s' returned empty/NULL from macOS DictionaryServices\n", w.UTF8String);
+                      failures++;
+                  }
+                  CFRelease(dict);
+                  if (failures > 0) return 1;
+                  printf("[SUCCESS] All %lu native macOS DCS lookups passed!\n", (unsigned long)words.count);
+                  return 0;
               }
           }
-          if failures > 0 {
-              exit(1)
-          }
-          print("[SUCCESS] All \(testWords.count) native macOS DCS lookups passed!")
-          SWIFT
+          OBJC
+          clang -fobjc-arc -framework Foundation -framework CoreServices /tmp/dcs_test.m -o /tmp/dcs_test
+          /tmp/dcs_test
 
       - name: Package bundle into zip archive and DMG installer
         run: |
