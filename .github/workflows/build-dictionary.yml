@@ -99,17 +99,35 @@ jobs:
           #import <Foundation/Foundation.h>
           #import <CoreServices/CoreServices.h>
 
-          extern DCSDictionaryRef DCSDictionaryCreate(CFURLRef url);
-          extern CFStringRef DCSCopyTextDefinition(DCSDictionaryRef dictionary, CFStringRef textString, CFRange range);
+          extern CFSetRef DCSCopyAvailableDictionaries(void);
+          extern CFStringRef DCSDictionaryGetIdentifier(DCSDictionaryRef dictionary);
+          extern CFStringRef DCSDictionaryGetName(DCSDictionaryRef dictionary);
+          extern CFArrayRef DCSCopyRecordsForSearchString(DCSDictionaryRef dictionary, CFStringRef string, unsigned long long method, long maxResults);
+          extern CFStringRef DCSRecordCopyData(CFTypeRef record);
+          extern CFStringRef DCSRecordGetHeadword(CFTypeRef record);
 
           int main(int argc, const char * argv[]) {
               @autoreleasepool {
-                  NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:
-                      @"Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary"];
-                  NSURL *url = [NSURL fileURLWithPath:path];
-                  DCSDictionaryRef dict = DCSDictionaryCreate((__bridge CFURLRef)url);
-                  if (!dict) {
-                      fprintf(stderr, "FAIL: DCSDictionaryCreate returned NULL for %s\n", path.UTF8String);
+                  CFSetRef dicts = DCSCopyAvailableDictionaries();
+                  if (!dicts) {
+                      fprintf(stderr, "FAIL: DCSCopyAvailableDictionaries returned NULL\n");
+                      return 1;
+                  }
+                  DCSDictionaryRef target = NULL;
+                  NSString *targetId = @"org.tsengel.dictionary.Tsevel-Mongolian-Explanatory";
+                  for (id obj in (__bridge NSSet *)dicts) {
+                      DCSDictionaryRef d = (__bridge DCSDictionaryRef)obj;
+                      NSString *ident = (__bridge NSString *)DCSDictionaryGetIdentifier(d);
+                      if ([ident isEqualToString:targetId]) {
+                          target = d;
+                          NSString *name = (__bridge NSString *)DCSDictionaryGetName(d);
+                          printf("[PASS] macOS discovered dictionary: %s (%s)\n", name.UTF8String, ident.UTF8String);
+                          break;
+                      }
+                  }
+                  if (!target) {
+                      fprintf(stderr, "FAIL: macOS did not discover %s in ~/Library/Dictionaries\n", targetId.UTF8String);
+                      CFRelease(dicts);
                       return 1;
                   }
                   NSArray<NSString *> *words = @[
@@ -119,24 +137,25 @@ jobs:
                   ];
                   int failures = 0;
                   for (NSString *w in words) {
-                      CFRange range = CFRangeMake(0, (CFIndex)w.length);
-                      CFStringRef defRef = DCSCopyTextDefinition(dict, (__bridge CFStringRef)w, range);
-                      if (defRef) {
-                          NSString *def = CFBridgingRelease(defRef);
-                          NSString *oneLine = [[def stringByReplacingOccurrencesOfString:@"\n" withString:@" "]
-                              stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                          if (oneLine.length > 0) {
-                              NSString *snip = oneLine.length > 90 ? [oneLine substringToIndex:90] : oneLine;
-                              printf("[PASS] '%s' -> %s...\n", w.UTF8String, snip.UTF8String);
-                              continue;
-                          }
+                      CFArrayRef recs = DCSCopyRecordsForSearchString(target, (__bridge CFStringRef)w, 0, 5);
+                      if (recs && CFArrayGetCount(recs) > 0) {
+                          CFTypeRef rec = CFArrayGetValueAtIndex(recs, 0);
+                          NSString *hw = (__bridge NSString *)DCSRecordGetHeadword(rec);
+                          CFStringRef dataRef = DCSRecordCopyData(rec);
+                          NSUInteger len = dataRef ? CFStringGetLength(dataRef) : 0;
+                          if (dataRef) CFRelease(dataRef);
+                          printf("[PASS] '%s' -> headword='%s' (%lu chars XHTML, %ld match(es))\n",
+                                 w.UTF8String, hw ? hw.UTF8String : "", (unsigned long)len, (long)CFArrayGetCount(recs));
+                          CFRelease(recs);
+                      } else {
+                          fprintf(stderr, "[FAIL] '%s' returned 0 matches from macOS DictionaryServices\n", w.UTF8String);
+                          if (recs) CFRelease(recs);
+                          failures++;
                       }
-                      fprintf(stderr, "[FAIL] '%s' returned empty/NULL from macOS DictionaryServices\n", w.UTF8String);
-                      failures++;
                   }
-                  CFRelease(dict);
+                  CFRelease(dicts);
                   if (failures > 0) return 1;
-                  printf("[SUCCESS] All %lu native macOS DCS lookups passed!\n", (unsigned long)words.count);
+                  printf("[SUCCESS] All %lu native macOS DictionaryServices binary lookups passed!\n", (unsigned long)words.count);
                   return 0;
               }
           }
