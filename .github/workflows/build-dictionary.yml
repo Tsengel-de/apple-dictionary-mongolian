@@ -2,13 +2,13 @@ name: Build Apple Dictionaries for macOS
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
     inputs:
       publish:
-        description: "Create GitHub Release with precompiled .dictionary bundles and DMG"
+        description: "Create GitHub Release with precompiled .dictionary bundle and DMG"
         type: boolean
         default: false
 
@@ -35,25 +35,15 @@ jobs:
       - name: Install dependencies
         run: |
           pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
 
-      - name: Build Apple Dictionary XML and assets
+      - name: Build Tsevel Apple Dictionary XML and assets
         run: |
-          python3 src/build_dictionary.py --dict all
+          python3 src/build_dictionary.py --dict tsevel
 
-      - name: Validate XML syntax
+      - name: Run automated XML, grammar, orthography, and lookup test suite
         run: |
-          python3 -c "
-          import xml.etree.ElementTree as ET
-          for path in [
-              'build/Mongolian-English-Altangerel/Mongolian-English-Altangerel.xml',
-              'build/Mongolian-Tsevel-Explanatory/Mongolian-Tsevel-Explanatory.xml'
-          ]:
-              print('Verifying XML:', path)
-              context = ET.iterparse(path, events=('end',))
-              count = sum(1 for _, elem in context if elem.tag.endswith('entry'))
-              print(f'  [PASS] {count:,} entries parsed.')
-          "
+          pytest -v tests/
 
       - name: Upload generated source artifacts
         uses: actions/upload-artifact@v4
@@ -85,17 +75,6 @@ jobs:
       - name: Make DDK binaries executable
         run: chmod +x ddk/bin/*
 
-      - name: Build Altangerel English-Mongolian Dictionary
-        run: |
-          cd build/Mongolian-English-Altangerel
-          export DICT_DEV_KIT_OBJ_DIR="$(pwd)/objects"
-          ../../ddk/bin/build_dict.sh "Mongolian-English-Altangerel" \
-            "Mongolian-English-Altangerel.xml" \
-            "DefaultStyle.css" \
-            "Info.plist"
-          test -d "objects/Mongolian-English-Altangerel.dictionary/Contents" || exit 1
-          echo "Altangerel build success!"
-
       - name: Build Tsevel Mongolian Explanatory Dictionary
         run: |
           cd build/Mongolian-Tsevel-Explanatory
@@ -105,22 +84,53 @@ jobs:
             "DefaultStyle.css" \
             "Info.plist"
           test -d "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents" || exit 1
-          echo "Tsevel build success!"
+          test -f "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents/Resources/Body.data" || exit 1
+          test -f "objects/Mongolian-Tsevel-Explanatory.dictionary/Contents/Resources/KeyText.index" || exit 1
+          echo "Tsevel DDK binary build success!"
 
-      - name: Package bundles into zip archives and DMG installer
+      - name: macOS Native Dictionary Bundle Smoke Test (DCS)
+        run: |
+          BUNDLE="build/Mongolian-Tsevel-Explanatory/objects/Mongolian-Tsevel-Explanatory.dictionary"
+          plutil -lint "$BUNDLE/Contents/Info.plist"
+          mkdir -p ~/Library/Dictionaries
+          ditto --noextattr --norsrc "$BUNDLE" ~/Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary
+          swift - <<'SWIFT'
+          import Foundation
+          import CoreServices
+
+          let testWords = ["алт", "алтан", "билэг", "од", "монгол", "авчрах", "унших", "уншсан", "морины", "туслах", "айх"]
+          let bundlePath = FileManager.default.homeDirectoryForCurrentUser
+              .appendingPathComponent("Library/Dictionaries/Mongolian-Tsevel-Explanatory.dictionary")
+
+          guard let dict = DCSDictionaryCreate(bundlePath as CFURL)?.takeRetainedValue() else {
+              fputs("FAIL: Could not open compiled .dictionary bundle with Apple DictionaryServices\n", stderr)
+              exit(1)
+          }
+          var failures = 0
+          for word in testWords {
+              let range = CFRange(location: 0, length: (word as NSString).length)
+              if let defn = DCSCopyTextDefinition(dict, word as CFString, range)?.takeRetainedValue() as String?,
+                 !defn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  let snippet = defn.replacingOccurrences(of: "\n", with: " ").prefix(90)
+                  print("[PASS] '\(word)' -> \(snippet)...")
+              } else {
+                  fputs("[FAIL] '\(word)' returned nil from macOS DictionaryServices\n", stderr)
+                  failures += 1
+              }
+          }
+          if failures > 0 {
+              exit(1)
+          }
+          print("[SUCCESS] All \(testWords.count) native macOS DCS lookups passed!")
+          SWIFT
+
+      - name: Package bundle into zip archive and DMG installer
         run: |
           mkdir -p dist
-          
-          # Zip standalone bundles
-          ditto -c -k --sequesterRsrc --keepParent \
-            "build/Mongolian-English-Altangerel/objects/Mongolian-English-Altangerel.dictionary" \
-            dist/Mongolian-English-Altangerel.dictionary.zip
-            
           ditto -c -k --sequesterRsrc --keepParent \
             "build/Mongolian-Tsevel-Explanatory/objects/Mongolian-Tsevel-Explanatory.dictionary" \
             dist/Mongolian-Tsevel-Explanatory.dictionary.zip
 
-          # Build DMG using script
           bash scripts/build_dmg.sh
 
           cd dist
@@ -128,7 +138,7 @@ jobs:
           cat SHA256SUMS.txt
           ls -lh
 
-      - name: Upload compiled binary bundles and DMG
+      - name: Upload compiled binary bundle and DMG (Staging Artifact)
         uses: actions/upload-artifact@v4
         with:
           name: precompiled-dictionaries
@@ -157,35 +167,32 @@ jobs:
         run: |
           TAG_NAME="${{ github.ref_name }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v1.0.0"
+            TAG_NAME="v2.0.0"
           fi
-          
+
           cat << 'EOF' > release_notes.md
-          # Apple Dictionaries for macOS (Dual-Script Mongolian Suite)
+          # Apple Dictionary for Mongolian — Ya. Tsevel Explanatory Dictionary (v2.0.0)
 
-          Native macOS dictionary bundles featuring seamless **Spotlight search**, **3-finger tap Lookup**, and **Safari Force-Click** integration with full **Traditional Mongolian Script (ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ)** and **Classical Latin Galig**.
+          Native macOS dictionary bundle featuring **Spotlight search**, **3-finger tap Look Up**, and **Safari Force-Click** integration, completely renewed with our Sovereign Mongolian Grammar Engine:
 
-          ### Included Dictionaries:
-          1. **English-Mongolian Dictionary (Dr. Altangerel Damdinsuren)**
-             - **25,252 entries**
-             - Enriched with Traditional Mongolian script translation badges (`ᠮᠣᠷᠢ`) and bidirectional Cyrillic/Traditional search indexing.
-          2. **Mongolian Explanatory Dictionary (Ya. Tsevel / Монгол хэлний их тайлбар толь)**
-             - **30,626 entries**
-             - Dual-script vertical ribbon layout (`vertical-lr`), classical galig, proverbs, idioms, and grammatical categories.
+          - **30,626 Tsevel Explanatory Entries** with cleaned OCR & structured XHTML definitions
+          - **UTN #57 Classical Mongolian Script (ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ)** vertical ribbon + scientific romanization
+          - **2018 State Language Council Orthography** dual-spelling indexing (`авчирах` ↔ `авчрах`, etc.)
+          - **Grammatical Metadata Badges:** Part-of-Speech, verb valency, and case government (`[+заах]`, `[+өгөх]`, `[+гарах]`, `[+хамтрах]`, `[+үйлдэх]`)
+          - **Smart Inflectional Look Up:** Look up declined nouns (`морины`, `морийг`) and conjugated verbs (`уншсан`, `уншиж`) directly in macOS
 
           ### Installation on macOS:
-          1. Download `Mongolian-Dictionaries-macOS.dmg` and mount it.
-          2. Drag both `.dictionary` bundles into `~/Library/Dictionaries/` (if the folder does not exist yet, create it via `mkdir -p ~/Library/Dictionaries`).
-          3. Open Dictionary.app and enable both dictionaries in Settings (`Cmd + ,`).
+          1. Download `Mongolian-Dictionary-Tsevel-macOS.dmg` and mount it.
+          2. Drag `Mongolian-Tsevel-Explanatory.dictionary` into `~/Library/Dictionaries/`.
+          3. Open Dictionary.app → Settings (`Cmd + ,`) → enable **Монгол хэлний тайлбар толь (Цэвэл)**.
 
           Part of the **Mongolian Language for All** initiative (https://tsengel.de).
           EOF
 
           gh release create "$TAG_NAME" \
-            --title "Apple Dictionaries for Mongolian $TAG_NAME" \
+            --title "Tsevel Mongolian Explanatory Dictionary for macOS $TAG_NAME" \
             --notes-file release_notes.md \
-            dist/Mongolian-Dictionaries-macOS.dmg \
-            dist/Mongolian-English-Altangerel.dictionary.zip \
+            dist/Mongolian-Dictionary-Tsevel-macOS.dmg \
             dist/Mongolian-Tsevel-Explanatory.dictionary.zip \
             dist/SHA256SUMS.txt \
             || (gh release edit "$TAG_NAME" --notes-file release_notes.md && gh release upload "$TAG_NAME" dist/* --clobber)
