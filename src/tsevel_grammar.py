@@ -587,3 +587,64 @@ def build_safe_inflection_indices(
         if c and c != base_low and c not in all_exact_headwords
     }
     return safe
+
+
+# ==============================================================================
+# PHASE 5: Tsevel XHTML Digitization Cleanup & OCR-Spaced Domain Label Badges
+# ==============================================================================
+
+SPACED_DOMAIN_LABELS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"\bа\s+м\s+ь\s+т\s+а\s+н\b"), "амьтан"),
+    (re.compile(r"\bу\s+р\s+г\s+а\s+м\s+а\s+л\b"), "ургамал"),
+    (re.compile(r"\bз\s+ү\s+й\s+р\b"), "зүйр"),
+    (re.compile(r"\bш\s+и\s+л\s+ж\b"), "шилж"),
+    (re.compile(r"\bх\s+у\s+у\s+ч\b"), "хууч"),
+    (re.compile(r"\bх\s+ө\s+г\s+ж\s+и\s+м\b"), "хөгжим"),
+    (re.compile(r"\bш\s+а\s+ш\s+и\s+н\b"), "шашин"),
+    (re.compile(r"\bа\s+н\s+а\s+г\s+а\s+а\s+х\b"), "анагаах"),
+    (re.compile(r"\bх\s+ү\s+н\s+д\s+э\s+т\b"), "хүндэт"),
+    (re.compile(r"\bя\s+р\s+и\s+а\b"), "яриа"),
+]
+
+INLINE_NUM_SENSE_RE = re.compile(r"([;:])\s+(\d+)\.\s+")
+
+
+def clean_tsevel_xhtml(raw_defn: str) -> str:
+    """
+    Clean raw digitization HTML glitches in Tsevel definitions while faithfully
+    preserving Ya. Tsevel's wording.
+    """
+    s = raw_defn.strip()
+
+    # 1. Remove duplicate closing </p></p> tags
+    s = re.sub(r"(</p>\s*){2,}", "</p>", s, flags=re.IGNORECASE)
+
+    # 2. Remove redundant <br/> around list/block tags and collapse multiple <br/>
+    s = re.sub(r"(<(?:ol|ul|li|p)>)\s*(?:<br\s*/?>\s*)+", r"\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:<br\s*/?>\s*)+(</(?:ol|ul|li|p)>)", r"\1", s, flags=re.IGNORECASE)
+    s = re.sub(r"(</(?:ol|ul|li|p)>)\s*(?:<br\s*/?>\s*)+(<(?:ol|ul|li|p)>)", r"\1\2", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:<br\s*/?>\s*){2,}", "<br />", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:<br\s*/?>\s*)+$", "", s, flags=re.IGNORECASE)
+
+    # 3. Convert OCR-spaced domain markers (e.g. 'а м ь т а н', 'з ү й р') into semantic badges
+    for pat, label in SPACED_DOMAIN_LABELS:
+        s = pat.sub(f'<span class="domain-badge">{label}</span>', s)
+
+    # 4. Split inline numbered senses inside <li>...; 2. ...</li> into proper <li> items
+    def _split_li(match: re.Match) -> str:
+        inner = match.group(1)
+        if not INLINE_NUM_SENSE_RE.search(inner):
+            return match.group(0)
+        parts = INLINE_NUM_SENSE_RE.split(inner)
+        # parts = [seg0, punct1, num1, seg1, punct2, num2, seg2, ...]
+        items = [parts[0].strip() + parts[1]]
+        for idx in range(3, len(parts), 3):
+            seg = parts[idx].strip()
+            if idx + 1 < len(parts):
+                seg += parts[idx + 1]
+            if seg:
+                items.append(seg)
+        return "".join(f"<li>{item}</li>" for item in items if item)
+
+    s = re.sub(r"<li>(.*?)</li>", _split_li, s, flags=re.IGNORECASE | re.DOTALL)
+    return s
