@@ -83,6 +83,9 @@ def test_full_xml_well_formed_and_linguistic_lookups():
     # 3. Phase 2: 2018 Orthography dual lookup + inline badge
     assert "шавьж" in index_to_titles.get("шавж", set())
     assert "2018: шавж" in sample_entries_xml["шавьж"]
+    assert "билиг i" in index_to_titles.get("билэг", set())
+    assert "билчээр" in index_to_titles.get("бэлчээр", set())
+    assert "бэлэгдэл" in index_to_titles.get("бэлгэдэл", set())
     assert "эрвээхий i" in index_to_titles.get("эрвээхэй", set())
     assert "мэндчилэх" in index_to_titles.get("мэндчлэх", set())
     assert "авчрах" in index_to_titles.get("авчирах", set())
