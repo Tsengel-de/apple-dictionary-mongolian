@@ -50,7 +50,7 @@ jobs:
         with:
           name: apple-dict-sources
           path: build/
-          retention-days: 2
+          retention-days: 1
 
   compile-macos:
     needs: generate-sources
@@ -182,7 +182,7 @@ jobs:
         with:
           name: precompiled-dictionaries
           path: dist/
-          retention-days: 14
+          retention-days: 1
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
