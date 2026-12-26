@@ -1,0 +1,33 @@
+# ==============================================================================
+# Apple Dictionary for Mongolian — GitLab CI (Linux XML Generation & Test Suite)
+# ==============================================================================
+# Note: Final native macOS DDK binary compilation (.dictionary / .dmg) runs on
+# public GitHub Actions macos-latest (unmetered, retention-days: 1) or locally on macOS.
+# ==============================================================================
+
+stages:
+  - test
+
+variables:
+  PYTHONUNBUFFERED: "1"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+test:xml-and-grammar:
+  stage: test
+  tags:
+    - docker
+  image: python:3.12-slim
+  cache:
+    key: pip-apple-dict-py312
+    paths:
+      - .cache/pip
+  before_script:
+    - pip install --upgrade pip
+    - pip install -r requirements.txt pytest
+  script:
+    - python3 src/build_dictionary.py --dict tsevel
+    - pytest -v tests/
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH'
+    - if: '$CI_COMMIT_TAG'
